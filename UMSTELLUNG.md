@@ -1,81 +1,67 @@
 # Umstellung auf die neue Version
 
-Reihenfolge einhalten: erst Server, dann Pi. Die alte Pi-Software läuft mit dem neuen Server weiter. Am besten an einem milden Tag, an dem jemand vor Ort ist.
+Reihenfolge einhalten: **Schritt 1 zu Hause, danach raus zum Pi.** Pinbelegung, Zugangsdaten und Fühler-Zuordnung werden vom Pi übernommen, ihr müsst nichts neu eingeben.
 
-## 1. Sichern
+## 1. Zu Hause: Server und Laptop vorbereiten
 
-- Datenbank exportieren (phpMyAdmin → Exportieren).
-- Auf dem Webserver die Ordner `api/` und `web/` kopieren, **samt `config.php`**.
-- Auf dem Pi:
+**Server** (die alte Pi-Software läuft mit ihm weiter):
 
-```bash
-cp -a /home/luz/greenhouse /home/luz/greenhouse_alt
+1. Datenbank exportieren (phpMyAdmin → Exportieren) und die Ordner `api/` und `web/` auf dem Webserver kopieren, samt `config.php`.
+2. `api/migrations/001_redesign.sql` **einmal** in die Datenbank importieren.
+3. Hochladen: `api/index.php`, `api/lib.php`, `api/commands.php`, `api/sync.php`, `api/.htaccess` und den Inhalt von `web/`. Die vorhandene `config.php` bleibt.
+4. Anmelden und prüfen: Temperaturen erscheinen, unten steht „Letzter Kontakt zum Pi: vor wenigen Sekunden“.
+
+Bis der Pi umgestellt ist, wirkt der STOPP-Knopf nicht. Die alte Pi-Software kennt ihn nicht.
+
+**Laptop:** Im Projektordner die neue Version holen:
+
+```powershell
+git fetch origin
 ```
 
-```bash
-systemctl list-units --all | grep -i greenhouse
+```powershell
+git checkout claude/lucid-lamport-h2ihda
 ```
 
-Der zweite Befehl zeigt den Namen des Dienstes. Hier wird `greenhouse-client` angenommen. Heißt er bei euch anders (z. B. `greenhouse-api`), muss der **alte Dienst in Schritt 3 gestoppt und deaktiviert** werden. Zwei Programme dürfen nie gleichzeitig die Relais schalten.
-
-## 2. Server
-
-1. `api/migrations/001_redesign.sql` **einmal** in die Datenbank importieren.
-2. Hochladen: `api/index.php`, `api/lib.php`, `api/commands.php`, `api/sync.php`, `api/.htaccess` und den Inhalt von `web/`. Die vorhandene `config.php` bleibt.
-3. Anmelden und prüfen: Temperaturen erscheinen, unten steht „Letzter Kontakt zum Pi: vor wenigen Sekunden“.
-
-Bis der Pi umgestellt ist, meldet der STOPP-Knopf „Unknown command“. Die alte Pi-Software kennt ihn nicht.
-
-## 3. Pi: erst ohne Motorspannung
-
-1. Alten Dienst anhalten:
-
-```bash
-sudo systemctl stop greenhouse-client
+```powershell
+git pull
 ```
 
-2. **Spannung der Tormotoren abschalten** (Sicherung). Die Relais bleiben versorgt.
-3. `greenhouse/`, `greenhouse_api_client.py`, `requirements.txt` und `setup/` nach `/home/luz/greenhouse/` kopieren. Die alte `greenhouse_web.py` dort löschen, sie liegt in der Sicherung.
-4. Pakete installieren. Startet der bisherige Dienst Python aus einer virtuellen Umgebung (`systemctl cat greenhouse-client`), dann deren `pip` nehmen und in der neuen Dienstdatei beide Python-Pfade anpassen.
+## 2. Am Pi: ein Befehl
 
-```bash
-pip install -r /home/luz/greenhouse/requirements.txt
+Laptop und Pi hängen im selben Netz (Pi per LAN-Kabel am Router). Der Pi braucht dabei Internet. Im Projektordner in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup\umstellen.ps1
 ```
 
-5. IDs der Fühler anzeigen:
+Wird `luzPi.local` nicht gefunden, die Adresse mitgeben:
 
-```bash
-grep . /sys/bus/w1/devices/28-*/w1_slave
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup\umstellen.ps1 -Pi luz@192.168.1.50
 ```
 
-Einen Fühler in der Hand wärmen und noch einmal ausführen: So seht ihr, welcher welcher ist. Dann in `/home/luz/greenhouse/.env` eintragen:
+Mac oder Linux: `./setup/umstellen.sh`
 
-```env
-SENSOR_ID_INDOOR=28-...
-SENSOR_ID_OUTDOOR=28-...
-```
+Der Befehl fragt zweimal nach dem Passwort des Pi, eventuell ein drittes Mal für `sudo`. Er macht nacheinander:
 
-**Ohne diese Einträge bewegt die Automatik nichts.**
+1. Sicherung vom Pi auf den Laptop holen, in den Ordner `sicherungen/`. Sie enthält Zugangsdaten und landet nicht auf GitHub.
+2. Anhalten und euch bitten, **die Spannung der Tormotoren abzuschalten**. Danach Enter.
+3. Prüfen, ob alles passt: Python, Server, Pins, Fühler. Fehlt etwas, bricht er ab, bevor das Programm ausgetauscht wird.
+4. Zweite Sicherung auf dem Pi ablegen, umstellen, neu starten.
+5. Läuft die neue Version nicht stabil oder bekommt sie keinen Kontakt zum Server, stellt er **die alte von selbst wieder her**.
 
-6. Dienst einrichten:
+Am Ende zeigt er die übernommenen Pins und die Temperaturen. **Prüfen, ob innen und außen stimmen.** Falls vertauscht: in `/home/luz/greenhouse/.env` die beiden `SENSOR_ID`-Zeilen tauschen und den Dienst neu starten.
 
-```bash
-sudo cp /home/luz/greenhouse/setup/greenhouse-client.service /etc/systemd/system/
-```
+Nur sichern, ohne etwas zu ändern: denselben Befehl mit `-NurSichern` am Ende.
 
-```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now greenhouse-client
-```
+## 3. Tore testen, noch ohne Motorspannung
 
-```bash
-journalctl -u greenhouse-client -f
-```
-
-7. In der Weboberfläche jedes Tor öffnen, STOPP drücken, schließen. Es muss jeweils das richtige Relais klicken.
+In der Weboberfläche jedes Tor öffnen, STOPP drücken, schließen. Es muss jeweils das richtige Relais klicken.
 
 ## 4. Mit Motorspannung
 
-1. Dienst neu starten und **vor dem Einschalten der Spannung** prüfen, dass kein Relais angezogen ist.
+1. Alle Tore mit STOPP anhalten und **vor dem Einschalten der Spannung** prüfen, dass kein Tor-Relais angezogen ist.
 2. Ein Tor beobachten: ganz öffnen, STOPP während der Fahrt, ganz schließen. Der Motor muss am Endschalter von selbst abschalten, bevor die Software nach 10 s Nachlauf das Relais ausschaltet.
 3. Dasselbe mit den übrigen Toren. Danach sind alle Positionen kalibriert.
 4. **Automatik im Web einschalten.** Nach der Umstellung steht der Pi auf MANUELL, und MANUELL heißt jetzt wirklich: keine Automatik. Die Tor-Auto-Schalter prüfen.
@@ -93,7 +79,7 @@ Meldet der Pi danach HTTP 401, entfernt der Webserver den Header. Dann hier `tru
 
 - Der Schlüssel stand bisher in jeder URL. Am besten einen neuen vergeben, in `config.php` und `.env` gleichzeitig.
 - `WEB_PASSWORD_HASH` erneuern, der Befehl steht in `config.sample.php`.
-- Relais schon beim Booten ausgeschaltet halten, in `/boot/firmware/config.txt` (ältere Systeme: `/boot/config.txt`):
+- Relais schon beim Booten ausgeschaltet halten (Pins mit `hardware.json` abgleichen), in `/boot/firmware/config.txt` (ältere Systeme: `/boot/config.txt`):
 
 ```ini
 gpio=9,10,11,12,13,16,17,18,19,20,21,22,23,25,26,27=op,dh
@@ -101,4 +87,10 @@ gpio=9,10,11,12,13,16,17,18,19,20,21,22,23,25,26,27=op,dh
 
 ## Zurück zur alten Version
 
-Dienst stoppen, `/home/luz/greenhouse_alt` zurückkopieren, alte Dienstdatei wiederherstellen, Dienst starten. Server und Datenbank können bleiben: Die alten Schnittstellen sind noch da. Vor dem Neustart alle Tore über die Weboberfläche ganz schließen, damit die alte Positionsrechnung stimmt.
+Vorher alle Tore über die Weboberfläche ganz schließen, damit die alte Positionsrechnung stimmt. Dann auf dem Pi den Befehl ausführen, den die Umstellung am Ende angezeigt hat. Er hat diese Form:
+
+```bash
+sudo python3 /home/luz/greenhouse_sicherung_DATUM/pi_install.py rollback /home/luz/greenhouse_sicherung_DATUM
+```
+
+Server und Datenbank können bleiben, die alten Schnittstellen sind noch da.

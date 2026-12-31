@@ -26,7 +26,7 @@ Der Pi ruft alle 2 bis 10 Sekunden `POST /api/sync` auf: Er schickt Status und Q
 
 ## 🔌 Hardware-Belegung (GPIO)
 
-Das System nutzt die BCM-Nummerierung der Pins. Alle Schaltungen für Tore und Relais sind **Active Low** (Relais schalten bei `GPIO.LOW` bzw. `0`).
+Verbindlich ist `hardware.json` auf dem Pi, die die Umstellung aus dem alten Programm anlegt. Fehlt sie, gelten die Vorgaben aus `greenhouse/config.py`, die hier stehen. Das System nutzt die BCM-Nummerierung der Pins. Alle Schaltungen für Tore und Relais sind **Active Low** (Relais schalten bei `GPIO.LOW` bzw. `0`).
 
 ### Motoren (Tore)
 Jeder Motor hat zwei Pins: einen für AUF und einen für ZU.

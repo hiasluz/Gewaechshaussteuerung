@@ -20,3 +20,7 @@ Thumbs.db
 # Lokaler Zustand des Pi
 state/
 .pytest_cache/
+
+# Vom Pi geholte Sicherungen (enthalten Zugangsdaten)
+sicherungen/
+hardware.json

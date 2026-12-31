@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, fields
+from pathlib import Path
+
+# Pinbelegung dieses Pi. Die Umstellung legt die Datei aus dem alten Programm an.
+HARDWARE_FILE = Path(__file__).resolve().parent.parent / "hardware.json"
 
 # Relais-Pins (BCM) je Tor: (AUF, ZU). Alle Relais sind Active Low.
+# Vorgabe, falls es keine hardware.json gibt.
 MOTORS = {
     "GH1_VORNE": (17, 27),
     "GH1_HINTEN": (22, 10),
@@ -25,13 +31,35 @@ GATE_LABELS = {
     "GH3_HINTEN": "GH-Norden Tor-Norden",
 }
 
-WATER_SWITCHES = {
+SWITCHES = {
     "Bewässerung 1": 20,
     "Bewässerung 2": 16,
     "Bewässerung 3": 12,
+    "Zusatz": 25,
 }
 AUX_SWITCH = "Zusatz"  # schaltet zusätzlich zwischen Haus-WLAN und Hotspot um
-SWITCHES = {**WATER_SWITCHES, AUX_SWITCH: 25}
+
+
+def load_hardware(path: Path) -> tuple[dict, dict]:
+    """Liest hardware.json. Fehler darin verhindern den Start, statt falsche Pins zu schalten."""
+    if not path.exists():
+        return MOTORS, SWITCHES
+    data = json.loads(path.read_text(encoding="utf-8"))
+    motors = {name: tuple(pins) for name, pins in data["motors"].items()}
+    switches = dict(data["switches"])
+    pins = [pin for pair in motors.values() for pin in pair] + list(switches.values())
+    if (
+        set(motors) != set(MOTORS)
+        or any(len(pair) != 2 for pair in motors.values())
+        or any(type(pin) is not int or not 0 <= pin <= 27 for pin in pins)
+        or len(set(pins)) != len(pins)
+    ):
+        raise ValueError(f"Ungültige Pinbelegung in {path}")
+    return motors, switches
+
+
+MOTORS, SWITCHES = load_hardware(HARDWARE_FILE)
+WATER_SWITCHES = {name: pin for name, pin in SWITCHES.items() if name != AUX_SWITCH}
 
 TIMEZONE = "Europe/Berlin"
 SENSOR_MAX_AGE = 300  # s; ältere Messwerte gelten als Ausfall
