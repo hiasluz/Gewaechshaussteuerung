@@ -1,0 +1,23 @@
+# Nach /etc/systemd/system/ kopieren, siehe UMSTELLUNG.md
+[Unit]
+Description=Gewaechshaussteuerung
+# Bewusst ohne network-online.target: Regelung und Lueftung laufen auch offline.
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=luz
+WorkingDirectory=/home/luz/greenhouse
+ExecStart=/usr/bin/python3 -u /home/luz/greenhouse/greenhouse_api_client.py
+# Laeuft auch nach Absturz oder SIGKILL und schaltet alle Relais aus.
+ExecStopPost=/usr/bin/python3 -m greenhouse.relays_off
+Restart=always
+RestartSec=5
+# Haengt die Hauptschleife, startet systemd das Programm neu.
+WatchdogSec=30
+TimeoutStartSec=60
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

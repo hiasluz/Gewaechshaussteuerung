@@ -16,3 +16,7 @@ ENV/
 .DS_Store
 Thumbs.db
 *.code-workspace
+
+# Lokaler Zustand des Pi
+state/
+.pytest_cache/
