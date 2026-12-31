@@ -34,7 +34,6 @@ Options -Indexes
 </IfModule>
 
 # Zugriff auf sensible Dateien verbieten
-<FilesMatch "^(config\.php|schema\.sql)$">
-    Order allow,deny
-    Deny from all
+<FilesMatch "(^config.*\.php|\.(sql|log|txt))$">
+    Require all denied
 </FilesMatch>

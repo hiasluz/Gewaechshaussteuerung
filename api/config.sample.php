@@ -19,11 +19,14 @@ define('DB_PASS', 'DEIN_PASSWORT');
 // API-Sicherheit
 define('API_KEY', 'DEIN_GERAET_API_KEY');
 
-// Web-Interface Passwort (SHA-256 Hash)
-define('WEB_PASSWORD_HASH', 'DEIN_PASSWORD_HASH');
+// Schlüssel auch als URL-Parameter annehmen? URLs landen in Server-Logs, deshalb
+// nur auf true setzen, wenn der Webserver den Header X-API-Key entfernt.
+define('ALLOW_API_KEY_IN_URL', false);
 
-// CORS-Einstellungen
-define('ALLOW_CORS', false);
+// Web-Interface Passwort. Hash erzeugen mit:
+//   php -r 'echo password_hash(readline("Passwort: "), PASSWORD_DEFAULT), PHP_EOL;'
+// Ein alter SHA-256-Hash funktioniert weiterhin.
+define('WEB_PASSWORD_HASH', 'DEIN_PASSWORD_HASH');
 
 // Timezone
 date_default_timezone_set('Europe/Berlin');
@@ -32,129 +35,3 @@ date_default_timezone_set('Europe/Berlin');
 ini_set('session.cookie_httponly', 1);
 ini_set('session.cookie_secure', 1); // Nur über HTTPS
 ini_set('session.cookie_samesite', 'Strict');
-
-/**
- * Datenbank-Verbindung herstellen
- */
-function getDB() {
-    static $pdo = null;
-    
-    if ($pdo === null) {
-        try {
-            $pdo = new PDO(
-                'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4',
-                DB_USER,
-                DB_PASS,
-                [
-                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                    PDO::ATTR_EMULATE_PREPARES => false,
-                ]
-            );
-        } catch (PDOException $e) {
-            error_log('DB Connection Error: ' . $e->getMessage());
-            http_response_code(500);
-            echo json_encode(['error' => 'Database connection failed']);
-            exit;
-        }
-    }
-    
-    return $pdo;
-}
-
-/**
- * API-Key validieren
- */
-function validateApiKey() {
-    // Versuche getallheaders() (funktioniert nicht immer bei FastCGI)
-    $apiKey = '';
-    
-    if (function_exists('getallheaders')) {
-        $headers = getallheaders();
-        $apiKey = $headers['X-API-Key'] ?? $headers['x-api-key'] ?? '';
-    }
-    
-    // Fallback: $_SERVER (für FastCGI/nginx)
-    if (empty($apiKey)) {
-        $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? '';
-    }
-    
-    // Fallback: Query Parameter (falls Header gestrippt werden)
-    if (empty($apiKey)) {
-        $apiKey = $_REQUEST['api_key'] ?? '';
-    }
-    
-    if ($apiKey !== API_KEY) {
-        http_response_code(401);
-        echo json_encode(['error' => 'Unauthorized']);
-        exit;
-    }
-}
-
-/**
- * JSON-Response senden
- */
-function sendJSON($data, $code = 200) {
-    http_response_code($code);
-    header('Content-Type: application/json; charset=utf-8');
-    
-    if (ALLOW_CORS) {
-        header('Access-Control-Allow-Origin: *');
-        header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-        header('Access-Control-Allow-Headers: Content-Type, X-API-Key');
-    }
-    
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    exit;
-}
-
-/**
- * Log-Eintrag erstellen
- */
-function logMessage($level, $message) {
-    try {
-        $db = getDB();
-        $stmt = $db->prepare('INSERT INTO logs (level, message) VALUES (?, ?)');
-        $stmt->execute([$level, $message]);
-    } catch (Exception $e) {
-        error_log('Log Error: ' . $e->getMessage());
-    }
-}
-
-/**
- * Session starten
- */
-function startSession() {
-    if (session_status() === PHP_SESSION_NONE) {
-        session_start();
-    }
-}
-
-/**
- * Login prüfen
- */
-function isLoggedIn() {
-    startSession();
-    return isset($_SESSION['logged_in']) && $_SESSION['logged_in'] === true;
-}
-
-/**
- * Login durchführen
- */
-function doLogin($password) {
-    if (hash('sha256', $password) === WEB_PASSWORD_HASH) {
-        startSession();
-        $_SESSION['logged_in'] = true;
-        $_SESSION['login_time'] = time();
-        return true;
-    }
-    return false;
-}
-
-/**
- * Logout durchführen
- */
-function doLogout() {
-    startSession();
-    session_destroy();
-}

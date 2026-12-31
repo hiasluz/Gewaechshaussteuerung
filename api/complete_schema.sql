@@ -4,6 +4,8 @@
 -- Erstellt alle benötigten Tabellen für die Gewächshaus-Steuerung
 -- Verwendung: mysql -u USERNAME -p DATABASE_NAME < complete_schema.sql
 
+SET NAMES utf8mb4;
+
 -- =====================================================
 -- 1. STATUS - Aktueller System-Status
 -- =====================================================
@@ -14,6 +16,9 @@ CREATE TABLE IF NOT EXISTS status (
     mode VARCHAR(20) DEFAULT 'MANUAL' COMMENT 'Betriebsmodus: MANUAL, AUTO',
     last_action VARCHAR(255) DEFAULT NULL COMMENT 'Letzte ausgeführte Aktion',
     is_busy TINYINT(1) DEFAULT 0 COMMENT '1 = Motor läuft gerade',
+    ventilating TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = zeitgesteuerte Lüftung läuft',
+    alerts TEXT DEFAULT NULL COMMENT 'Warnungen des Pi als JSON-Liste',
+    last_seen TIMESTAMP NULL DEFAULT NULL COMMENT 'Letzter Kontakt des Pi',
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -30,7 +35,7 @@ CREATE TABLE IF NOT EXISTS commands (
     parameters LONGTEXT DEFAULT NULL COMMENT 'JSON-Parameter',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     executed_at TIMESTAMP NULL DEFAULT NULL,
-    status ENUM('pending', 'executing', 'completed', 'failed') DEFAULT 'pending',
+    status ENUM('pending', 'executing', 'completed', 'failed', 'expired') DEFAULT 'pending',
     error_message TEXT DEFAULT NULL,
     INDEX idx_status (status),
     INDEX idx_created (created_at)
@@ -43,10 +48,11 @@ CREATE TABLE IF NOT EXISTS gate_status (
     id INT PRIMARY KEY AUTO_INCREMENT,
     motor_name VARCHAR(50) NOT NULL UNIQUE COMMENT 'Motor-Bezeichnung (z.B. GH1_VORNE)',
     position INT DEFAULT 0 COMMENT 'Aktuelle Position in % (0-100)',
+    position_known TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0 = Position unbekannt',
+    moving VARCHAR(5) DEFAULT NULL COMMENT 'OPEN, CLOSE oder NULL',
     enabled TINYINT(1) DEFAULT 1 COMMENT '1 = aktiviert, 0 = Wintermodus',
     last_command VARCHAR(50) DEFAULT NULL COMMENT 'Letzter Befehl',
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY motor_name (motor_name)
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Initiale Tor-Positionen
@@ -119,16 +125,15 @@ CREATE TABLE IF NOT EXISTS gpio_switches (
     id INT PRIMARY KEY AUTO_INCREMENT,
     name VARCHAR(50) NOT NULL UNIQUE COMMENT 'Schalter-Name (z.B. "Bewässerung 1")',
     gpio_pin INT NOT NULL COMMENT 'GPIO-Pin-Nummer (BCM)',
-    state TINYINT(1) DEFAULT 0 COMMENT 'Schaltzustand (Active-Low): 0 = EIN/aktiv (GPIO LOW), 1 = AUS/inaktiv (GPIO HIGH)',
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY name (name)
+    state TINYINT(1) DEFAULT 1 COMMENT 'Schaltzustand (Active-Low): 0 = EIN/aktiv (GPIO LOW), 1 = AUS/inaktiv (GPIO HIGH)',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Initiale GPIO-Schalter
+-- Initiale GPIO-Schalter: Bewässerung AUS (1). Zusatz bleibt auf 0 = Haus-WLAN.
 INSERT INTO gpio_switches (name, gpio_pin, state) VALUES
-    ('Bewässerung 1', 20, 0),
-    ('Bewässerung 2', 16, 0),
-    ('Bewässerung 3', 12, 0),
+    ('Bewässerung 1', 20, 1),
+    ('Bewässerung 2', 16, 1),
+    ('Bewässerung 3', 12, 1),
     ('Zusatz', 25, 0)
 ON DUPLICATE KEY UPDATE name=name;
 
@@ -142,6 +147,28 @@ CREATE TABLE IF NOT EXISTS logs (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_created (created_at),
     INDEX idx_level (level)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =====================================================
+-- 9. LOGIN_FAILURES - Fehlversuche für das Login-Limit
+-- =====================================================
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    ip VARCHAR(45) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ip_created (ip, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =====================================================
+-- 10. SYSTEM_SETTINGS - danach insert_initial_settings.sql ausführen
+-- =====================================================
+CREATE TABLE IF NOT EXISTS system_settings (
+    setting_key VARCHAR(50) PRIMARY KEY,
+    setting_value VARCHAR(255) NOT NULL,
+    setting_type VARCHAR(20) NOT NULL DEFAULT 'string',
+    description VARCHAR(255) DEFAULT NULL,
+    category VARCHAR(50) NOT NULL DEFAULT 'general',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =====================================================

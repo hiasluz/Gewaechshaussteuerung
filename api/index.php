@@ -2,22 +2,29 @@
 /**
  * Greenhouse REST API
  * 
+ * Der Pi nutzt nur noch POST /api/sync. Die mit "alt" markierten Endpunkte
+ * bleiben, damit ein Rückweg auf die alte Pi-Software möglich ist.
+ *
  * Endpoints:
+ * - POST /api/sync              -> Status, Quittungen, Befehle, Einstellungen (Pi)
  * - GET  /api/status            -> Aktuellen Status abrufen
- * - POST /api/status            -> Status aktualisieren (vom Pi)
+ * - POST /api/status            -> Status aktualisieren (vom Pi) (alt)
  * - POST /api/command           -> Neuen Befehl senden (vom Web)
- * - GET  /api/command           -> Offene Befehle abrufen (vom Pi)
- * - POST /api/command/{id}/complete -> Befehl als erledigt markieren
- * - POST /api/command/{id}/fail     -> Befehl als fehlgeschlagen markieren
+ * - GET  /api/command           -> Offene Befehle abrufen (vom Pi) (alt)
+ * - POST /api/command/{id}/complete -> Befehl als erledigt markieren (alt)
+ * - POST /api/command/{id}/fail     -> Befehl als fehlgeschlagen markieren (alt)
  * - POST /api/login             -> Einloggen
  * - POST /api/logout            -> Ausloggen
  * - GET  /api/auth-check        -> Prüfen ob eingeloggt
  * - GET  /api/ventilation       -> Ventilation Config abrufen
  * - POST /api/ventilation       -> Ventilation Config aktualisieren
- * - POST /api/ventilation/mark-run -> Ventilation als ausgeführt markieren
+ * - POST /api/ventilation/mark-run -> Ventilation als ausgeführt markieren (alt)
  */
 
-require_once 'config.php';
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/lib.php';
+require_once __DIR__ . '/commands.php';
+require_once __DIR__ . '/sync.php';
 
 // Error Reporting
 error_reporting(E_ALL);
@@ -25,17 +32,7 @@ ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 ini_set('error_log', 'php_errors.log');
 
-// CORS Header
-header("Access-Control-Allow-Origin: *");
 header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With, X-API-Key");
-
-// Handle OPTIONS request
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
-    exit();
-}
 
 // Router
 $request_uri = $_SERVER['REQUEST_URI'];
@@ -53,11 +50,21 @@ $method = $_SERVER['REQUEST_METHOD'];
 
 try {
     switch ($path) {
+        case 'sync':
+            if ($method === 'POST') {
+                requireApiKey();
+                handleSync();
+            } else {
+                sendJSON(['error' => 'Method not allowed'], 405);
+            }
+            break;
+
         case 'status':
             if ($method === 'GET') {
+                requireAccess();
                 getStatus();
             } elseif ($method === 'POST') {
-                validateApiKey();
+                requireApiKey();
                 updateStatus();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -66,10 +73,10 @@ try {
             
         case 'command':
             if ($method === 'GET') {
-                validateApiKey();
+                requireApiKey();
                 getPendingCommands();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey(); // Web needs login, Pi needs API Key
+                requireAccess();
                 addCommand();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -105,9 +112,10 @@ try {
         
         case 'ventilation':
             if ($method === 'GET') {
+                requireAccess();
                 getVentilationConfig();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 updateVentilationConfig();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -116,7 +124,7 @@ try {
         
         case 'ventilation/mark-run':
             if ($method === 'POST') {
-                validateApiKey();
+                requireApiKey();
                 markVentilationRun();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -127,9 +135,10 @@ try {
         
         case 'gate-auto-mode':
             if ($method === 'GET') {
+                requireAccess();
                 getGateAutoMode();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 updateGateAutoMode();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -140,9 +149,10 @@ try {
         
         case 'gate-enabled':
             if ($method === 'GET') {
+                requireAccess();
                 getGateEnabled();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 updateGateEnabled();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -153,9 +163,10 @@ try {
         
         case 'gate-status':
             if ($method === 'GET') {
+                requireAccess();
                 getGateStatus();
             } elseif ($method === 'POST') {
-                validateApiKey();
+                requireApiKey();
                 updateGateStatus();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -164,9 +175,10 @@ try {
         
         case 'gpio-switches':
             if ($method === 'GET') {
+                requireAccess();
                 getGpioSwitches();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 toggleGpioSwitch();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -177,9 +189,10 @@ try {
         
         case 'ventilation/custom-phases':
             if ($method === 'GET') {
+                requireAccess();
                 getCustomVentilationPhases();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 createCustomVentilationPhase();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -190,10 +203,10 @@ try {
         
         case 'settings':
             if ($method === 'GET') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 getSystemSettings();
             } elseif ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 updateSystemSettings();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -202,7 +215,7 @@ try {
         
         case 'restart-service':
             if ($method === 'POST') {
-                if (!isLoggedIn()) validateApiKey();
+                requireAccess();
                 restartService();
             } else {
                 sendJSON(['error' => 'Method not allowed'], 405);
@@ -214,7 +227,7 @@ try {
         default:
             // Prüfe auf /command/{id}/complete oder /command/{id}/fail
             if (preg_match('/^command\/(\d+)\/(complete|fail)$/', $path, $matches)) {
-                validateApiKey();
+                requireApiKey();
                 $commandId = (int)$matches[1];
                 $action = $matches[2];
                 
@@ -231,7 +244,7 @@ try {
             // Prüfe auf /ventilation/custom-phases/{id} DELETE
             elseif (preg_match('/^ventilation\/custom-phases\/(\d+)$/', $path, $matches)) {
                 if ($method === 'DELETE') {
-                    if (!isLoggedIn()) validateApiKey();
+                    requireAccess();
                     deleteCustomVentilationPhase((int)$matches[1]);
                 } else {
                     sendJSON(['error' => 'Method not allowed'], 405);
@@ -242,7 +255,12 @@ try {
             }
             break;
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
+    try {
+        if (getDB()->inTransaction()) getDB()->rollBack();
+    } catch (Throwable $ignored) {
+        // Datenbank nicht erreichbar: es gibt nichts zurückzurollen
+    }
     error_log('API Error: ' . $e->getMessage());
     logMessage('ERROR', 'API Error: ' . $e->getMessage());
     sendJSON(['error' => 'Internal server error'], 500);
@@ -254,8 +272,9 @@ try {
  * GET /api/status - Status abrufen
  */
 function getStatus() {
+    expireCommands();
     $db = getDB();
-    $stmt = $db->query('SELECT * FROM status ORDER BY id DESC LIMIT 1');
+    $stmt = $db->query('SELECT *, TIMESTAMPDIFF(SECOND, last_seen, NOW()) AS pi_age_seconds FROM status ORDER BY id DESC LIMIT 1');
     $status = $stmt->fetch();
     
     if (!$status) {
@@ -265,9 +284,13 @@ function getStatus() {
             'mode' => 'MANUAL',
             'last_action' => 'Keine Daten',
             'is_busy' => false,
-            'updated_at' => date('Y-m-d H:i:s')
+            'updated_at' => date('Y-m-d H:i:s'),
+            'ventilating' => false,
+            'alerts' => null,
+            'pi_age_seconds' => null
         ];
     }
+    $status['alerts'] = json_decode($status['alerts'] ?? '[]', true) ?: [];
     
     // Gate Positions holen
     $stmt = $db->query('SELECT motor_name, position FROM gate_status');
@@ -291,6 +314,24 @@ function getStatus() {
         $gateEnabled[$row['motor_name']] = (bool)(int)$row['enabled'];
     }
     $status['gate_enabled'] = $gateEnabled;
+    
+    // Laufende Fahrt und unbekannte Positionen
+    $status['gate_moving'] = [];
+    $status['gate_unknown'] = [];
+    foreach ($db->query('SELECT motor_name, moving, position_known FROM gate_status') as $row) {
+        if ($row['moving'] !== null) {
+            $status['gate_moving'][$row['motor_name']] = $row['moving'];
+        }
+        if (!(int)$row['position_known']) {
+            $status['gate_unknown'][] = $row['motor_name'];
+        }
+    }
+    $status['gate_moving'] = (object)$status['gate_moving'];
+    
+    // Letzte Befehle, damit die Oberfläche Erfolg oder Fehler melden kann
+    $status['recent_commands'] = $db->query('
+        SELECT id, command, status, error_message FROM commands ORDER BY id DESC LIMIT 10
+    ')->fetchAll();
     
     // Zieltemperatur für Automatik (read-only Anzeige im Frontend)
     $stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'DEFAULT_TARGET_TEMP' LIMIT 1");
@@ -346,6 +387,7 @@ function updateStatus() {
                 mode = ?,
                 last_action = ?,
                 is_busy = ?,
+                last_seen = NOW(),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = (SELECT id FROM (SELECT id FROM status ORDER BY id DESC LIMIT 1) as t)
         ');
@@ -373,7 +415,7 @@ function updateStatus() {
             $stmt = $db->prepare('
                 INSERT INTO gate_status (motor_name, position, last_command)
                 VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE position = ?, updated_at = CURRENT_TIMESTAMP
+                ON DUPLICATE KEY UPDATE position = ?, position_known = 1, moving = NULL, updated_at = CURRENT_TIMESTAMP
             ');
             $stmt->execute([$motor, $newPos, 'UPDATE', $newPos]);
         }
@@ -386,6 +428,7 @@ function updateStatus() {
  * GET /api/command - Offene Befehle abrufen
  */
 function getPendingCommands() {
+    expireCommands();
     $db = getDB();
     $stmt = $db->query("SELECT * FROM commands WHERE status = 'pending' ORDER BY created_at ASC");
     $commands = $stmt->fetchAll();
@@ -399,29 +442,6 @@ function getPendingCommands() {
     }
     
     sendJSON($commands);
-}
-
-/**
- * POST /api/command - Neuen Befehl hinzufügen
- */
-function addCommand() {
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    if (!isset($input['command'])) {
-        sendJSON(['error' => 'Command required'], 400);
-    }
-    
-    $db = getDB();
-    $stmt = $db->prepare('INSERT INTO commands (command, parameters) VALUES (?, ?)');
-    $stmt->execute([
-        $input['command'],
-        isset($input['parameters']) ? json_encode($input['parameters']) : null
-    ]);
-    
-    $id = $db->lastInsertId();
-    logMessage('INFO', "Neuer Befehl: {$input['command']} (ID: $id)");
-    
-    sendJSON(['success' => true, 'id' => $id]);
 }
 
 /**
@@ -466,20 +486,24 @@ function failCommand($id) {
  * POST /api/login - Login
  */
 function handleLogin() {
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    if (!isset($input['password'])) {
-        sendJSON(['error' => 'Password required'], 400);
+    $input = readJSON();
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unbekannt';
+
+    if (loginBlocked($ip)) {
+        sendJSON(['error' => 'Zu viele Fehlversuche. Bitte in ' . LOGIN_WINDOW_MINUTES . ' Minuten erneut versuchen.'], 429);
+    }
+    if (!passwordMatches($input['password'] ?? null)) {
+        getDB()->prepare('INSERT INTO login_failures (ip) VALUES (?)')->execute([$ip]);
+        logMessage('WARNING', 'Web-Interface Login fehlgeschlagen');
+        sendJSON(['error' => 'Falsches Passwort'], 401);
     }
 
-    
-    if (doLogin($input['password'])) {
-        logMessage('INFO', 'Web-Interface Login erfolgreich');
-        sendJSON(['success' => true, 'logged_in' => true]);
-    } else {
-        logMessage('WARNING', 'Web-Interface Login fehlgeschlagen');
-        sendJSON(['error' => 'Invalid password'], 401);
-    }
+    startSession();
+    session_regenerate_id(true);
+    $_SESSION['logged_in'] = true;
+    $_SESSION['login_time'] = time();
+    logMessage('INFO', 'Web-Interface Login erfolgreich');
+    sendJSON(['success' => true, 'logged_in' => true]);
 }
 
 /**
@@ -753,7 +777,11 @@ function createCustomVentilationPhase() {
     }
     
     // Prüfe auf Überschneidungen
-    $overlap = checkVentilationOverlap($input['start_time'], $input['end_time'], $input['id'] ?? null);
+    if ($input['start_time'] >= $input['end_time']) {
+        sendJSON(['error' => 'Endzeit muss nach der Startzeit liegen'], 400);
+    }
+    $enabled = !isset($input['enabled']) || (int)$input['enabled'];
+    $overlap = $enabled ? checkVentilationOverlap($input['start_time'], $input['end_time'], $input['id'] ?? null) : false;
     if ($overlap) {
         sendJSON(['error' => 'Time window overlaps with: ' . $overlap], 409);
     }
@@ -808,43 +836,11 @@ function deleteCustomVentilationPhase($id) {
 }
 
 /**
- * Prüft ob ein Zeitfenster mit festen oder anderen custom Phasen überlappt
+ * Prüft ob ein Zeitfenster mit anderen individuellen Phasen überlappt.
+ * Überschneidungen mit den festen Zeiten sind harmlos: der Pi fasst sie zusammen.
  */
 function checkVentilationOverlap($start_time, $end_time, $exclude_id = null) {
     $db = getDB();
-    
-    // Hole Ventilation Config für feste Zeiten
-    $stmt = $db->query('SELECT * FROM ventilation_config LIMIT 1');
-    $config = $stmt->fetch();
-    
-    if (!$config) {
-        return false; // Keine Config, keine Überschneidung
-    }
-    
-    // Berechne feste Zeitfenster (vereinfacht - echte Berechnung erfolgt im Pi-Client)
-    $fixed_windows = [];
-    
-    // Morgens: ca. 5:00-5:20 (Platzhalter, echte Zeit variiert)
-    if ($config['enabled']) {
-        $fixed_windows[] = ['name' => 'Morgens (Sonnenaufgang)', 'start' => '05:00:00', 'end' => '05:20:00'];
-    }
-    
-    // Mittags: 12:00-12:20
-    if ($config['midday_enabled']) {
-        $fixed_windows[] = ['name' => 'Mittags', 'start' => '12:00:00', 'end' => '12:20:00'];
-    }
-    
-    // Abends: ca. 18:00-18:20 (Platzhalter, echte Zeit variiert)
-    if ($config['evening_enabled']) {
-        $fixed_windows[] = ['name' => 'Abends (Sonnenuntergang)', 'start' => '18:00:00', 'end' => '18:20:00'];
-    }
-    
-    // Prüfe Überschneidung mit festen Zeiten
-    foreach ($fixed_windows as $window) {
-        if (timeRangesOverlap($start_time, $end_time, $window['start'], $window['end'])) {
-            return $window['name'];
-        }
-    }
     
     // Prüfe Überschneidung mit anderen custom Phasen
     $stmt = $db->prepare('
@@ -879,8 +875,6 @@ function timeRangesOverlap($start1, $end1, $start2, $end2) {
     return $s1 < $e2 && $e1 > $s2;
 }
 
-// Helper functions (getDB, sendJSON, etc.) are now in config.php to avoid duplication
-
 /**
  * GET /api/gate-status - Alle Tor-Positionen abrufen
  */
@@ -906,7 +900,7 @@ function updateGateStatus() {
     // Update Position
     $stmt = $db->prepare('
         UPDATE gate_status 
-        SET position = ?, updated_at = CURRENT_TIMESTAMP 
+        SET position = ?, position_known = 1, updated_at = CURRENT_TIMESTAMP 
         WHERE motor_name = ?
     ');
     
@@ -970,12 +964,14 @@ function updateSystemSettings() {
     $db = getDB();
     $updated = [];
     
+    // Erst alles prüfen, dann schreiben: nie halb gespeicherte Einstellungen
     foreach ($input as $key => $value) {
-        // Validierung
         if (!validateSettingValue($key, $value)) {
-            sendJSON(['error' => "Invalid value for setting: $key"], 400);
+            sendJSON(['error' => "Ungültiger Wert für $key"], 400);
         }
-        
+    }
+    
+    foreach ($input as $key => $value) {
         // Update
         $stmt = $db->prepare('
             UPDATE system_settings 
@@ -1026,6 +1022,16 @@ function validateSettingValue($key, $value) {
     // Motor-Validierung
     if ($key === 'MOTOR_RUNTIME_OPEN' || $key === 'MOTOR_RUNTIME_CLOSE') {
         return is_numeric($value) && $value >= 60 && $value <= 300;
+    }
+    
+    if ($key === 'MOTOR_OVERRUN') {
+        return is_numeric($value) && $value >= 0 && $value <= 30;
+    }
+    if ($key === 'CONTROL_INTERVAL') {
+        return is_numeric($value) && $value >= 30 && $value <= 3600;
+    }
+    if ($key === 'WATER_OFFLINE_MINUTES') {
+        return is_numeric($value) && $value >= 0 && $value <= 1440;
     }
     
     // Intervall-Validierung
