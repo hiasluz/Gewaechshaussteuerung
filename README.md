@@ -7,16 +7,17 @@ Steuerungssystem für Gewächshaustore und Bewässerung, basierend auf Raspberry
 Das System ist in drei Hauptkomponenten unterteilt:
 1. **Frontend (`web/`)**: Die Weboberfläche (HTML, JS, CSS) für den Browser (z.B. auf `gewaechshaus.luzernenhof.de`). Spricht ausschließlich mit der PHP-API.
 2. **Backend / API (`api/`)**: Zentrale PHP REST-API mit MySQL-Datenbank (`complete_schema.sql`). Speichert alle Befehle, Zustände und Einstellungen.
-3. **Raspberry Pi (Hardware-Client)**: Führt als `greenhouse-api.service` den Polling-Client aus.
-   - `greenhouse_api_client.py`: Holt zyklisch neue Befehle von der API ab und meldet den aktuellen Sensoren- und Tor-Status.
-   - `greenhouse_web.py`: Modul für Hardware-Abstraktion (GPIOs, I2C, Sensoren) und Automatik-Logik (enthält **keinen** lokalen Webserver mehr).
+3. **Raspberry Pi (`greenhouse/`)**: Entscheidet selbst und läuft auch ohne Internet weiter. Der Dienst heißt `greenhouse-client`.
+
+Details zu Aufbau und Verhalten stehen in `SYSTEM_DOKUMENTATION.md`. **Wer von der alten Version kommt, folgt `UMSTELLUNG.md`.**
 
 ## Funktionen
 
-*   **Smart Polling**: Dynamische Polling-Intervalle (3s bis 30s) je nach Aktivität und Temperaturabweichung.
-*   **Intelligente Automatik**: Stufenlose Regelung der Tore (5-15% Schritte) basierend auf Innen- und Außentemperatur, komplett über das Web konfigurierbar.
-*   **LTE Failover**: Unterstützung für SIM7600/4G Module mit automatischer VPN/Hotspot-Umschaltung.
-*   **Zentrale Einstellungen**: Sämtliche Konfigurationen (Zieltemperatur, Hysterese, Polling-Zeiten, Motorlaufzeiten) werden in der Datenbank gespeichert und über das Web-Interface (`/api/settings`) angepasst.
+*   **STOPP**: hält alle Tore an, auch während der Fahrt.
+*   **Automatik**: regelt die Tore nach Innentemperatur, in Schritten mit Wartezeit.
+*   **Lüftungszeiten**: morgens, mittags, abends und individuell. Danach fahren die Tore auf ihre vorherige Position zurück.
+*   **Ausfallsicher**: Lüftung und Automatik laufen ohne Server, alte Befehle verfallen nach 5 Minuten, die Bewässerung schaltet bei Verbindungsverlust ab.
+*   **Warnungen**: Die Oberfläche zeigt, wenn der Pi nicht erreichbar ist oder ein Fühler ausfällt.
 
 ## Installation & Setup
 
@@ -25,15 +26,14 @@ Das System ist in drei Hauptkomponenten unterteilt:
 *   Lade den Inhalt des `api/` Ordners auf deinen Webserver unter dem Pfad `/api/`.
 *   Lade den Inhalt des `web/` Ordners in das öffentliche Hauptverzeichnis (Root) deines Webservers.
 *   Kopiere `api/config.sample.php` nach `api/config.php` und trage die Datenbank-Zugangsdaten sowie einen sicheren `API_KEY` ein.
-*   Importiere die `api/complete_schema.sql` (bzw. `api/insert_initial_settings.sql`) in deine MySQL-Datenbank.
+*   Importiere zuerst `api/complete_schema.sql`, dann `api/insert_initial_settings.sql` in deine MySQL-Datenbank.
 
 ### 2. Raspberry Pi (Client)
 
 Das System benötigt Python 3 und die passenden Hardware-Bibliotheken (z.B. RPi.GPIO).
 
 ```bash
-# Abhängigkeiten installieren
-pip install python-dotenv requests astral pytz RPi.GPIO
+pip install -r requirements.txt
 ```
 
 **Konfiguration (`.env`):**
@@ -41,18 +41,26 @@ Erstelle eine `.env` Datei im Hauptverzeichnis des Pi (siehe `.env` Vorlage):
 ```env
 API_URL=https://deine-domain.de/api
 API_KEY=dein_geheimer_key
-LATITUDE=47.8655
-LONGITUDE=7.6145
-# ... weitere Einstellungen für WiFi/SIM
+SENSOR_ID_INDOOR=28-...
+SENSOR_ID_OUTDOOR=28-...
+
+# Optional
+# STATE_FILE=/home/luz/greenhouse/state/state.json
+# API_KEY_IN_URL=1          # nur falls der Webserver den Header X-API-Key entfernt
+# ZUSATZ_AN_IST_HOTSPOT=1   # Schalter "Zusatz" umdrehen: Aktiv = Hotspot
+# WIFI_SSID_HOME=...        # Umschaltung Haus-WLAN / Hotspot
+# WIFI_SSID_HOTSPOT=...
+# WIFI_UUID=...
 ```
 
-**Systemd-Service einrichten:**
-Der Client läuft dauerhaft als Hintergrunddienst:
+Der Standort für die Sonnenzeiten kommt aus den Einstellungen in der Datenbank.
+
+**Dienst einrichten** (Pfade und Benutzer in der Datei prüfen):
 ```bash
-sudo systemctl enable greenhouse-api.service
-sudo systemctl start greenhouse-api.service
+sudo cp setup/greenhouse-client.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now greenhouse-client
 ```
-*(Hinweis: Es darf kein separater Service für `greenhouse_web.py` laufen!)*
 
 ## Entwicklung & Wartung
 
@@ -60,28 +68,39 @@ sudo systemctl start greenhouse-api.service
 
 ```bash
 # Status des API-Clients prüfen
-sudo systemctl status greenhouse-api.service
+sudo systemctl status greenhouse-client.service
 
 # Live-Logs ansehen
-journalctl -u greenhouse-api.service -f
+journalctl -u greenhouse-client.service -f
 
 # Dienst neu starten (z.B. nach Code-Update oder Pi-Neustart)
-sudo systemctl restart greenhouse-api.service
+sudo systemctl restart greenhouse-client.service
 ```
 
-### Deployment (Beispiel)
+### Tests
 
-Nutze `scp`, um geänderte Dateien auf den Pi zu übertragen:
-```powershell
-# Beispiel: Python-Client Update
-scp .\greenhouse_api_client.py luz@luzPi.local:/home/luz/greenhouse/
+```bash
+pip install pytest -r requirements.txt
+python3 -m pytest
 ```
+
+Die Tests simulieren Uhr, Relais und Torstellung und brauchen keinen Pi. `tests/test_api.py` prüft die PHP-API und läuft nur mit einer Testdatenbank: `php -S 127.0.0.1:8099 -t web tests/router.php` starten, dann `TEST_API_URL=http://127.0.0.1:8099/api` und `TEST_DB_COMMAND="mariadb testdatenbank"` setzen. Schlüssel `testkey`, Passwort `test`. **Nie gegen die echte Datenbank**, die Tests löschen Befehle.
+
+Programm ohne Hardware ausprobieren: `GREENHOUSE_SIMULATE=1 python3 greenhouse_api_client.py`
+
+### Deployment
+
+```bash
+./setup/deploy.sh
+```
+
+zeigt die Aufrufe für Server und Pi.
 
 ## Sicherheit
 
 *   **Credentials**: Sensible Daten werden niemals im Code gespeichert, sondern über `.env` (Pi) oder `config.php` (Server) verwaltet.
 *   **Git**: Konfigurationsdateien sind in `.gitignore` eingetragen.
-*   **API-Absicherung**: Die Kommunikation zwischen Pi und Server ist durch den `X-API-Key` Header gesichert. Das Web-Frontend nutzt eine Session-basierte Anmeldung (`/api/login`).
+*   **API-Absicherung**: Die Kommunikation zwischen Pi und Server ist durch den `X-API-Key` Header gesichert. Das Web-Frontend nutzt eine Session-basierte Anmeldung (`/api/login`), nach 10 Fehlversuchen ist sie 15 Minuten gesperrt.
 
 ---
 *Ein Projekt des Luzernenhof (die beste Solawi der Welt).*

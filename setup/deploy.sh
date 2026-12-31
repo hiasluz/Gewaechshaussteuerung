@@ -1,60 +1,33 @@
 #!/bin/bash
-# Deployment Script für Per-Gate Auto Mode
+# Lädt eine neue Version hoch. Für die erste Umstellung bitte UMSTELLUNG.md folgen.
+#
+#   ./setup/deploy.sh server   API und Weboberfläche
+#   ./setup/deploy.sh pi       Programm auf dem Raspberry Pi
+#
+# Anpassen per Umgebungsvariable, z. B.: SERVER_USER=xyz00 API_PATH=... ./setup/deploy.sh server
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-# Konfiguration
-SERVER="gewaechshaus.luzernenhof.de"
-USER="your_ssh_user"  # Anpassen!
-API_PATH="/path/to/api"  # Anpassen!
-WEB_PATH="/path/to/web"  # Anpassen!
-PI_USER="luz"
-PI_HOST="luzPi"
-PI_PATH="/home/luz/greenhouse"  # Anpassen falls anders
+SERVER="${SERVER:-gewaechshaus.luzernenhof.de}"
+PI="${PI:-luz@luzPi.local}"
+PI_PATH="${PI_PATH:-/home/luz/greenhouse}"
 
-echo "=========================================="
-echo "🚀 Deploying Per-Gate Auto Mode"
-echo "=========================================="
-
-# 1. API-Dateien auf Server hochladen
-echo ""
-echo "📤 Uploading API files to server..."
-scp api/index.php ${USER}@${SERVER}:${API_PATH}/
-
-# Schema wurde bereits ausgeführt, daher auskommentiert
-# scp api/schema_auto_mode.sql ${USER}@${SERVER}:${API_PATH}/
-
-echo "✅ API files uploaded"
-
-# 2. Web-Dateien auf Server hochladen
-echo ""
-echo "📤 Uploading web files to server..."
-scp web/index.html ${USER}@${SERVER}:${WEB_PATH}/
-scp web/assets/auto-toggle-styles.css ${USER}@${SERVER}:${WEB_PATH}/assets/
-scp web/assets/gate-auto-toggle.js ${USER}@${SERVER}:${WEB_PATH}/assets/
-scp web/assets/app.js ${USER}@${SERVER}:${WEB_PATH}/assets/
-
-echo "✅ Web files uploaded"
-
-# 3. Pi-Client Dateien auf Raspberry Pi hochladen
-echo ""
-echo "📤 Uploading Pi client files..."
-scp greenhouse_web.py ${PI_USER}@${PI_HOST}:${PI_PATH}/
-scp greenhouse_api_client.py ${PI_USER}@${PI_HOST}:${PI_PATH}/
-
-echo "✅ Pi client files uploaded"
-
-# 4. Pi-Client neu starten
-echo ""
-echo "🔄 Restarting Pi client..."
-ssh ${PI_USER}@${PI_HOST} "sudo systemctl restart greenhouse-client"
-
-echo "✅ Pi client restarted"
-
-echo ""
-echo "=========================================="
-echo "✅ Deployment completed!"
-echo "=========================================="
-echo ""
-echo "Next steps:"
-echo "1. Test frontend toggles"
-echo "2. Test API endpoints"
-echo "3. Monitor Pi client logs: ssh ${PI_USER}@${PI_HOST} 'sudo journalctl -u greenhouse-client -f'"
+case "${1:-}" in
+server)
+    : "${SERVER_USER:?SERVER_USER fehlt}" "${API_PATH:?API_PATH fehlt}" "${WEB_PATH:?WEB_PATH fehlt}"
+    # config.php bleibt unberührt: sie enthält die Zugangsdaten des Servers.
+    scp api/index.php api/lib.php api/commands.php api/sync.php api/.htaccess "$SERVER_USER@$SERVER:$API_PATH/"
+    scp web/index.html web/favicon.ico "$SERVER_USER@$SERVER:$WEB_PATH/"
+    scp web/assets/* "$SERVER_USER@$SERVER:$WEB_PATH/assets/"
+    ;;
+pi)
+    ssh "$PI" "mkdir -p '$PI_PATH/greenhouse'"
+    scp greenhouse/*.py "$PI:$PI_PATH/greenhouse/"
+    scp greenhouse_api_client.py requirements.txt "$PI:$PI_PATH/"
+    ssh "$PI" "sudo systemctl restart greenhouse-client && sleep 3 && systemctl status greenhouse-client --no-pager"
+    ;;
+*)
+    sed -n '2,8p' "$0"
+    exit 1
+    ;;
+esac

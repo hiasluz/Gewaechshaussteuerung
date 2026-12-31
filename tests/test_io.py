@@ -50,3 +50,16 @@ def test_a10_serverausfall_blockiert_nicht_und_verraet_keinen_schluessel(pi, mon
     assert [sync.once() for _ in range(3)] == [5, 10, 15]
     assert "GEHEIM" not in capsys.readouterr().out
     assert pi.c.inbox.empty()
+
+
+def test_abfrage_wird_schnell_sobald_ein_tor_faehrt(pi):
+    pi.calibrate(0)
+    pi.server()
+    pi.run(120)
+    pi.c.inbox.put({"acked": [a["id"] for a in pi.c.snapshot["acks"]], "config": pi.config})
+    pi.run(1)
+    assert pi.c.sync_interval == 10
+    pi.temps = (40.0, 35.0)
+    pi.server(("SET_MODE", {"mode": "AUTO"}))
+    pi.run(1)
+    assert pi.c.sync_interval == 2

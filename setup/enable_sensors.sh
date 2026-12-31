@@ -38,4 +38,4 @@ else
 fi
 
 echo ""
-echo "✅ Fertig! Starte jetzt das Programm mit: ./start.sh"
+echo "✅ Fertig! Fühler-IDs in die .env eintragen, siehe UMSTELLUNG.md"

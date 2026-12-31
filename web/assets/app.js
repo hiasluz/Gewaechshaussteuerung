@@ -5,7 +5,10 @@
 const API_BASE = '/api';
 let updateInterval = null;
 let feedbackTimeout = null;
-let isModeToggleLocked = false; // NEU: Sperre für den Modus-Schalter
+let isModeToggleLocked = false; // Sperre für den Modus-Schalter
+let isAppVisible = false;       // erst nach der Anmeldung Daten laden
+const pendingCommands = new Map(); // Befehls-ID -> Anzeigename, bis der Pi antwortet
+const PI_OFFLINE_AFTER = 180;   // Sekunden ohne Kontakt bis zur Warnung
 
 // ===== INIT =====
 
@@ -91,12 +94,6 @@ async function handleLogin(e) {
             body: JSON.stringify({ password })
         });
         
-        // Check if response is ok
-        if (!response.ok) {
-            errorDiv.textContent = `Server-Fehler: ${response.status}`;
-            return;
-        }
-        
         // Check if response has content
         const text = await response.text();
         if (!text) {
@@ -109,7 +106,7 @@ async function handleLogin(e) {
         if (data.success) {
             showApp();
         } else {
-            errorDiv.textContent = 'Falsches Passwort';
+            errorDiv.textContent = data.error || 'Anmeldung fehlgeschlagen';
             document.getElementById('password').value = '';
         }
     } catch (error) {
@@ -128,6 +125,7 @@ async function handleLogout() {
 }
 
 function showLogin() {
+    isAppVisible = false;
     document.getElementById('login-screen').style.display = 'flex';
     document.getElementById('app').style.display = 'none';
     
@@ -138,13 +136,16 @@ function showLogin() {
 }
 
 function showApp() {
+    isAppVisible = true;
+    document.getElementById('login-error').textContent = '';
+    document.getElementById('password').value = '';
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
     
     // Initial load
     updateStatus();
-    //loadVentilationStatus();
-    loadGateAutoStatus();  // Load gate auto mode status
+    loadGpioSwitches();
+    loadVentilationConfig();
     
     // Auto-refresh alle 3 Sekunden
     if (!updateInterval) {
@@ -157,6 +158,13 @@ function showApp() {
 async function updateStatus() {
     try {
         const response = await fetch(`${API_BASE}/status`);
+        if (response.status === 401) {
+            showLogin();
+            return;
+        }
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
         const data = await response.json();
         
         // Temperaturen
@@ -176,10 +184,7 @@ async function updateStatus() {
             targetTempEl.textContent = data.target_temp != null ? data.target_temp.toFixed(1) : '---';
         }
         
-        // Busy-State zuerst definieren
-        const isBusy = data.is_busy === true || data.is_busy === 1;
-
-        // NEU: Globalen Modus-Schalter (Checkbox) aktualisieren
+        // Globalen Modus-Schalter (Checkbox) aktualisieren
         const modeCheckbox = document.getElementById('global-mode-checkbox');
         if (modeCheckbox) {
             // Überspringe die Aktualisierung, wenn der Schalter gerade erst geklickt wurde
@@ -187,16 +192,15 @@ async function updateStatus() {
                 // Setze den Haken, wenn der Modus 'AUTO' ist
                 modeCheckbox.checked = (data.mode === 'AUTO');
             }
-            modeCheckbox.disabled = isBusy;
         }
 
         // Status
-        document.getElementById('status').textContent = data.last_action || '---';
+        document.getElementById('status').textContent = describeActivity(data);
         document.getElementById('last-action').textContent = data.last_action || '---';
         
-        // Andere Buttons mit dem gleichen isBusy-Status deaktivieren
-        document.getElementById('btn-open').disabled = isBusy;
-        document.getElementById('btn-close').disabled = isBusy;
+        showAlerts(data);
+        reportCommandResults(data.recent_commands || []);
+        applyGateToggles(data.gate_auto_mode || {}, data.gate_enabled || {});
         
         // Gate Positions aktualisieren
         if (data.gate_positions) {
@@ -204,17 +208,83 @@ async function updateStatus() {
                 const fillEl = document.getElementById(`pos-${motor}`);
                 const textEl = document.getElementById(`pos-text-${motor}`);
                 if (fillEl) fillEl.style.width = `${position}%`;
-                if (textEl) textEl.textContent = `${position}%`;
+                if (textEl) textEl.textContent = describePosition(motor, position, data);
             }
         }
         
-        // Letzte Aktualisierung
-        document.getElementById('last-update').textContent = 
-            new Date().toLocaleTimeString('de-DE');
+        // Letzter Kontakt des Pi (nicht die Uhrzeit des Browsers)
+        document.getElementById('last-update').textContent = formatAge(data.pi_age_seconds);
         
     } catch (error) {
         console.error('Status update failed:', error);
         document.getElementById('status').textContent = 'Verbindungsfehler';
+        renderAlerts(['Keine Verbindung zum Server. Die Anzeige ist veraltet.']);
+    }
+}
+
+// ===== ANZEIGE VON ZUSTAND UND WARNUNGEN =====
+
+function formatAge(seconds) {
+    if (seconds === null || seconds === undefined) return 'noch nie';
+    if (seconds < 60) return `vor ${seconds} s`;
+    if (seconds < 3600) return `vor ${Math.round(seconds / 60)} Minuten`;
+    if (seconds < 86400) return `vor ${Math.round(seconds / 3600)} Stunden`;
+    return `vor ${Math.round(seconds / 86400)} Tagen`;
+}
+
+function isPiOffline(data) {
+    return data.pi_age_seconds === null || data.pi_age_seconds > PI_OFFLINE_AFTER;
+}
+
+function describeActivity(data) {
+    if (isPiOffline(data)) return 'Pi nicht erreichbar';
+    const moving = Object.keys(data.gate_moving || {}).length;
+    const parts = [];
+    if (Number(data.ventilating)) parts.push('Lüftung aktiv');
+    if (moving) parts.push(moving === 1 ? '1 Tor fährt' : `${moving} Tore fahren`);
+    return parts.join(', ') || 'Bereit';
+}
+
+function describePosition(motor, position, data) {
+    const moving = (data.gate_moving || {})[motor];
+    const arrow = moving === 'OPEN' ? ' ▲ öffnet' : moving === 'CLOSE' ? ' ▼ schließt' : '';
+    const unknown = (data.gate_unknown || []).includes(motor);
+    return (unknown ? 'Position unbekannt' : `${position}%`) + arrow;
+}
+
+function showAlerts(data) {
+    const alerts = [];
+    if (isPiOffline(data)) {
+        alerts.push(`Pi nicht erreichbar, letzter Kontakt ${formatAge(data.pi_age_seconds)}. ` +
+            'Befehle kommen nicht an, die Anzeige ist veraltet.');
+    } else {
+        alerts.push(...(data.alerts || []));
+    }
+    renderAlerts(alerts);
+}
+
+function renderAlerts(alerts) {
+    const box = document.getElementById('alerts');
+    box.replaceChildren(...alerts.map(text => {
+        const line = document.createElement('div');
+        line.textContent = `⚠️ ${text}`;
+        return line;
+    }));
+    box.style.display = alerts.length ? 'block' : 'none';
+}
+
+function reportCommandResults(commands) {
+    for (const { id, status, error_message } of commands) {
+        const name = pendingCommands.get(id);
+        if (!name || status === 'pending' || status === 'executing') continue;
+        pendingCommands.delete(id);
+        if (status === 'completed') {
+            showFeedback(`✓ ${name}: vom Pi übernommen`, 'success');
+        } else if (status === 'expired') {
+            showFeedback(`❌ ${name}: abgelaufen, der Pi war nicht erreichbar`, 'error', 15000);
+        } else {
+            showFeedback(`❌ ${name}: ${error_message || 'fehlgeschlagen'}`, 'error', 15000);
+        }
     }
 }
 
@@ -229,42 +299,12 @@ async function sendCommand(command, parameters = null) {
         }
     }
 
-    // NEU: Bei globalen Aktionen ZUERST den SET_MODE Befehl senden
-    if (command === 'OPEN_ALL' || command === 'CLOSE_ALL' || command.startsWith('PARTIAL_')) {
-        const modeCheckbox = document.getElementById('global-mode-checkbox');
-        if (modeCheckbox && modeCheckbox.checked) {
-            // 1. Visuelles Feedback: Schalter sofort auf Manuell stellen
-            modeCheckbox.checked = false;
-            showFeedback('ℹ️ Automatik-Modus wurde für diese manuelle Aktion deaktiviert.', 'info', 4000);
+    // Der Pi schaltet bei Befehlen für alle Tore selbst auf MANUELL,
+    // der Server bei Einzelbefehlen den Auto-Schalter des Tors aus.
 
-            // 1a. UI-Sperre aktivieren, um ein Zurückspringen zu verhindern
-            isModeToggleLocked = true;
-            setTimeout(() => {
-                isModeToggleLocked = false;
-                console.log("Mode toggle lock (from global command) released.");
-            }, 10000); // 8 Sekunden Sperre
-
-
-            // 2. Ersten Befehl senden: SET_MODE auf MANUAL
-            try {
-                await fetch(`${API_BASE}/command`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ command: 'SET_MODE', parameters: { mode: 'MANUAL' } })
-                });
-                console.log("Befehl 'SET_MODE: MANUAL' erfolgreich gesendet.");
-            } catch (error) {
-                console.error("Fehler beim Senden von 'SET_MODE: MANUAL':", error);
-                showFeedback('❌ Fehler beim Umschalten in den manuellen Modus.', 'error');
-                return; // Breche ab, wenn der erste Befehl fehlschlägt
-            }
-        }
-    }
-    
     // Sofortiges Feedback
     showFeedback('⏳ Befehl wird gesendet...', 'info', 2000);
     
-    // 3. Zweiten (oder einzigen) Befehl senden
     try {
         const response = await fetch(`${API_BASE}/command`, {
             method: 'POST',
@@ -281,7 +321,8 @@ async function sendCommand(command, parameters = null) {
         } else {
             // Erfolg-Feedback
             const commandName = getCommandDisplayName(command);
-            showFeedback(`✓ ${commandName} an API übermittelt (wird in max. 60s ausgeführt)`, 'success');
+            pendingCommands.set(data.id, commandName);
+            showFeedback(`⏳ ${commandName}: gesendet, warte auf den Pi...`, 'info', 15000);
             
             // Sofort Status aktualisieren
             updateStatus();
@@ -292,12 +333,18 @@ async function sendCommand(command, parameters = null) {
     }
 }
 
+// Anzeigename des Tors, wie er auf der Karte steht
+function getGateName(motor) {
+    const card = document.getElementById(`enabled-${motor}`)?.closest('.motor-card');
+    return card?.querySelector('h3')?.textContent || motor.replace('_', ' ');
+}
+
 function getCommandDisplayName(command) {
     const names = {
         'OPEN_ALL': 'Alle Tore ÖFFNEN',
         'CLOSE_ALL': 'Alle Tore SCHLIESSEN',
+        'STOP': 'STOPP',
         'SET_MODE': 'Modus ändern',
-        'TOGGLE_MODE': 'Modus umschalten',
         'PARTIAL_20': 'Teilöffnung 20%',
         'PARTIAL_40': 'Teilöffnung 40%',
         'PARTIAL_60': 'Teilöffnung 60%',
@@ -307,18 +354,18 @@ function getCommandDisplayName(command) {
     
     // Einzelmotoren
     if (command.startsWith('OPEN_GH')) {
-        const motor = command.replace('OPEN_', '').replace('_', ' ');
+        const motor = getGateName(command.replace('OPEN_', ''));
         return `${motor} ÖFFNEN`;
     }
     if (command.startsWith('CLOSE_GH')) {
-        const motor = command.replace('CLOSE_', '').replace('_', ' ');
+        const motor = getGateName(command.replace('CLOSE_', ''));
         return `${motor} SCHLIESSEN`;
     }
     if (command.startsWith('PARTIAL_GH')) {
         const parts = command.split('_');
-        const motor = `${parts[1]} ${parts[2]}`;
+        const motor = getGateName(`${parts[1]}_${parts[2]}`);
         const percentage = parts[3];
-        return `${motor} ${percentage}% öffnen`;
+        return `${motor} auf ${percentage}%`;
     }
     
     return names[command] || command;
@@ -339,76 +386,17 @@ function handleModeToggle(checkbox) {
     sendCommand('SET_MODE', parameters);
 
     // --- OPTIMISTISCHE UI-SPERRE ---
-    // Verhindere für 8 Sekunden, dass `updateStatus` den Schalter zurücksetzt.
+    // Verhindere kurz, dass `updateStatus` den Schalter zurücksetzt.
     // Das gibt dem Pi genug Zeit, den Befehl auszuführen und den Status zu melden.
     isModeToggleLocked = true;
     setTimeout(() => {
         isModeToggleLocked = false;
         console.log("Mode toggle lock released.");
-    }, 8000); // 8 Sekunden Sperre
+    }, 15000);
 }
 
-
-// ===== VENTILATION MODE =====
-
-async function toggleVentilation(enabled) {
-    try {
-        const response = await fetch(`${API_BASE}/ventilation`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ enabled })
-        });
-        
-        const data = await response.json();
-        
-        if (data.success) {
-            document.getElementById('ventilation-status').textContent = 
-                enabled ? 'Aktiviert' : 'Deaktiviert';
-            
-            if (enabled && data.next_run) {
-                document.getElementById('ventilation-info').textContent = 
-                    `Nächste Lüftung: ${data.next_run}`;
-            } else {
-                document.getElementById('ventilation-info').textContent = '';
-            }
-            
-            showFeedback(
-                enabled ? '✓ Lüftungsmodus aktiviert' : '✓ Lüftungsmodus deaktiviert',
-                'success'
-            );
-        }
-    } catch (error) {
-        console.error('Ventilation toggle error:', error);
-        showFeedback('❌ Fehler beim Ändern des Lüftungsmodus', 'error');
-    }
-}
-
-// OLD: Ventilation status loading removed - now handled by custom-ventilation.js
-// The ventilation-enabled checkbox was replaced with morning/midday/evening toggles
-/*
-async function loadVentilationStatus() {
-    try {
-        const response = await fetch(`${API_BASE}/ventilation`);
-        const data = await response.json();
-        
-        document.getElementById('ventilation-enabled').checked = data.enabled || false;
-        document.getElementById('ventilation-status').textContent = 
-            data.enabled ? 'Aktiviert' : 'Deaktiviert';
-        
-        if (data.enabled && data.next_run) {
-            document.getElementById('ventilation-info').textContent = 
-                `Nächste Lüftung: ${data.next_run}`;
-        }
-    } catch (error) {
-        console.error('Load ventilation status error:', error);
-    }
-}
-*/
 
 // ===== GLOBAL FUNCTIONS (für onclick) =====
 
 window.sendCommand = sendCommand;
-window.toggleVentilation = toggleVentilation;
 window.handleModeToggle = handleModeToggle; // Mache die neue Funktion global verfügbar

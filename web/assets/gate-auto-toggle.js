@@ -6,10 +6,6 @@
  * version 1.0
  */
 
-// Gobale Objekte für Status
-let gateAutoModeStatus = {};
-let gateEnabledStatus = {}; // NEU: Wintermodus Status
-
 /**
  * Toggle Auto-Mode für ein spezifisches Tor
  */
@@ -29,11 +25,8 @@ async function toggleGateAuto(motorName, enabled) {
         const data = await response.json();
         
         if (data.success) {
-            // Update lokalen Status
-            gateAutoModeStatus[motorName] = enabled;
-            
             showFeedback(
-                `✓ Auto-Modus für ${motorName.replace('_', ' ')} ${enabled ? 'aktiviert' : 'deaktiviert'}`,
+                `✓ Auto-Modus für ${getGateName(motorName)} ${enabled ? 'aktiviert' : 'deaktiviert'}`,
                 'success'
             );
         } else {
@@ -55,7 +48,7 @@ async function toggleGateAuto(motorName, enabled) {
  * Änderungen zu verhindern.
  */
 async function toggleGateEnabled(motorName, enabled) {
-    const displayName = motorName.replace(/_/g, ' ');
+    const displayName = getGateName(motorName);
     const message = enabled
         ? `Tor "${displayName}" wirklich AKTIVIEREN und wieder in die Steuerlogik aufnehmen?`
         : `Tor "${displayName}" wirklich DEAKTIVIEREN (Wintermodus)?\nEs wird dann nicht mehr automatisch oder manuell bewegt.`;
@@ -82,11 +75,10 @@ async function toggleGateEnabled(motorName, enabled) {
         const data = await response.json();
         
         if (data.success) {
-            gateEnabledStatus[motorName] = enabled;
             setGateDisabledUI(motorName, !enabled);
             
             showFeedback(
-                `✓ Tor ${motorName.replace('_', ' ')} ist jetzt ${enabled ? 'AKTIVIERT' : 'DEAKTIVIERT'}`,
+                `✓ ${getGateName(motorName)} ist jetzt ${enabled ? 'AKTIVIERT' : 'DEAKTIVIERT'}`,
                 enabled ? 'success' : 'info'
             );
         } else {
@@ -124,41 +116,23 @@ function setGateDisabledUI(motorName, isDisabled) {
 }
 
 /**
- * Lade Auto-Mode & Enabled Status für alle Tore
+ * Schalter an den Stand vom Server angleichen (kommt mit jedem Status)
  */
-async function loadGateAutoStatus() {
-    try {
-        // 1. Auto-Mode Status laden
-        const autoResp = await fetch(`${API_BASE}/gate-auto-mode`);
-        const autoData = await autoResp.json();
-        
-        for (const [motorName, autoEnabled] of Object.entries(autoData)) {
-            const checkbox = document.getElementById(`auto-${motorName}`);
-            if (checkbox) {
-                checkbox.checked = autoEnabled == 1 || autoEnabled === true;
-                gateAutoModeStatus[motorName] = autoEnabled;
-            }
+function applyGateToggles(autoModes, enabledGates) {
+    for (const [motorName, autoEnabled] of Object.entries(autoModes)) {
+        const checkbox = document.getElementById(`auto-${motorName}`);
+        if (checkbox) checkbox.checked = autoEnabled;
+    }
+    for (const [motorName, enabled] of Object.entries(enabledGates)) {
+        const checkbox = document.getElementById(`enabled-${motorName}`);
+        if (checkbox) {
+            checkbox.checked = enabled;
+            setGateDisabledUI(motorName, !enabled);
         }
-
-        // 2. Enabled Status (Wintermodus) laden
-        const enabledResp = await fetch(`${API_BASE}/gate-enabled`);
-        const enabledData = await enabledResp.json();
-        
-        for (const [motorName, enabled] of Object.entries(enabledData)) {
-            const checkbox = document.getElementById(`enabled-${motorName}`);
-            if (checkbox) {
-                const isEnabled = enabled == 1 || enabled === true;
-                checkbox.checked = isEnabled;
-                gateEnabledStatus[motorName] = isEnabled;
-                setGateDisabledUI(motorName, !isEnabled);
-            }
-        }
-    } catch (error) {
-        console.error('Load statuses error:', error);
     }
 }
 
 // Exportiere Funktionen für globalen Zugriff
 window.toggleGateAuto = toggleGateAuto;
 window.toggleGateEnabled = toggleGateEnabled;
-window.loadGateAutoStatus = loadGateAutoStatus;
+window.applyGateToggles = applyGateToggles;

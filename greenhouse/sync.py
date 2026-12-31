@@ -27,8 +27,8 @@ class Sync:
         self._failures = 0
         self.last_success: float | None = None
 
-    def once(self) -> float:
-        """Ein Austausch; liefert die Wartezeit bis zum nächsten."""
+    def once(self) -> float | None:
+        """Ein Austausch; liefert nach einem Fehler die Wartezeit, sonst None."""
         try:
             response = self._session.post(
                 self._url, json=self._controller.snapshot, params=self._params, timeout=TIMEOUT
@@ -49,7 +49,7 @@ class Sync:
         self._failures = 0
         self.last_success = time.monotonic()
         self._controller.inbox.put(data)
-        return self._controller.sync_interval
+        return None
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="sync", daemon=True).start()
@@ -61,4 +61,10 @@ class Sync:
             except Exception as error:  # noqa: BLE001
                 log("ERROR", f"Sync: {error!r}")
                 delay = MAX_BACKOFF
-            time.sleep(delay)
+            self._wait(delay)
+
+    def _wait(self, delay: float | None) -> None:
+        """Prüft das Intervall laufend: fährt ein Tor los, wird sofort schneller abgefragt."""
+        start = time.monotonic()
+        while time.monotonic() - start < (delay or self._controller.sync_interval):
+            time.sleep(0.25)

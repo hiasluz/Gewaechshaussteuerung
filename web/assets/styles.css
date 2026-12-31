@@ -782,3 +782,51 @@ input:checked+.slider:before {
     height: 1.8em;
     margin-right: 15px;
 }
+/* ===== STOPP UND WARNUNGEN ===== */
+
+.stop-bar {
+    position: sticky;
+    top: 10px;
+    z-index: 50;
+    margin-bottom: 20px;
+}
+
+.btn-stop {
+    width: 100%;
+    padding: 18px;
+    font-size: 1.2em;
+    font-weight: 700;
+    color: #fff;
+    background: #c62828;
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.25);
+}
+
+.btn-stop:hover,
+.btn-stop:focus-visible {
+    background: #a31515;
+}
+
+.alert-box {
+    margin-bottom: 20px;
+    padding: 15px 20px;
+    font-weight: 600;
+    color: #7a1f00;
+    background: #fff3e0;
+    border: 2px solid #e65100;
+    border-radius: 12px;
+}
+
+/* Rückmeldungen unten, damit sie Warnungen und STOPP nie verdecken */
+.feedback-bar {
+    position: fixed;
+    top: auto;
+    bottom: 20px;
+    left: 20px;
+    right: 20px;
+    z-index: 60;
+    max-width: 700px;
+    margin: 0 auto;
+}

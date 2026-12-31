@@ -11,6 +11,7 @@ let customPhases = [];
 
 // Ventilation Config laden
 async function loadVentilationConfig() {
+    if (!isAppVisible) return;
     try {
         const response = await fetch(`${window.API_BASE}/ventilation`);
         if (!response.ok) return;
@@ -83,7 +84,7 @@ function renderCustomPhases() {
             
             phaseDiv.innerHTML = `
                 <div class="custom-phase-main">
-                    <strong class="custom-phase-name">${phase.name || `Phase ${index + 1}`}</strong><br>
+                    <strong class="custom-phase-name"></strong><br>
                     <span class="custom-phase-time">
                         ${phase.start_time.substring(0, 5)} - ${phase.end_time.substring(0, 5)}
                     </span>
@@ -103,6 +104,7 @@ function renderCustomPhases() {
                 </div>
             `;
             
+            phaseDiv.querySelector('.custom-phase-name').textContent = phase.name || `Phase ${index + 1}`;
             container.appendChild(phaseDiv);
         });
     }
@@ -237,8 +239,6 @@ async function deleteCustomPhase(id) {
 
 // Beim Laden initialisieren
 document.addEventListener('DOMContentLoaded', () => {
-    loadVentilationConfig();
-    
     // Alle 10 Sekunden aktualisieren
     setInterval(loadVentilationConfig, 10000);
 });

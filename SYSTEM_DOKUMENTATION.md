@@ -4,24 +4,23 @@ Dieses Dokument beschreibt die technische Architektur, die Hardware-Belegung und
 
 ## 🏗 Architektur
 
-Das System besteht aus drei zentralen Komponenten: dem Web-Frontend, der zentralen REST-API (PHP/MySQL) und dem Hardware-Client auf dem Raspberry Pi.
+**Grundsatz: Der Pi entscheidet selbst. Der Server liefert Wünsche und zeigt den Zustand an.**
 
-1.  **Hardware-Layer (`greenhouse_web.py`)**:
-    *   Fungiert ausschließlich als Python-Modul für die Hardware-Abstraktion (enthält **keinen** lokalen Webserver mehr).
-    *   Verwaltet den direkten Zugriff auf die GPIO-Pins.
-    *   Speichert den aktuellen Zustand (Tor-Positionen) im RAM und übernimmt die Automatik-Logik (`check_auto_logic`).
-    *   **Positions-Tracking**: Berechnet die Laufzeiten der Motoren basierend auf der gewünschten Prozent-Änderung (0-100%).
+| Datei in `greenhouse/` | Aufgabe |
+|---|---|
+| `main.py` | Startpunkt und Hauptschleife |
+| `controller.py` | Befehle, Vorrang, Lüftung, Automatik, Bewässerung |
+| `gates.py` | Motorfahrt und Position |
+| `climate.py` | Temperaturregelung (nur Rechnung) |
+| `ventilation.py` | Lüftungszeiten (nur Rechnung) |
+| `hardware.py` | Relais, echt oder simuliert |
+| `sensors.py` | Temperaturfühler (eigener Thread) |
+| `sync.py` | Austausch mit dem Server (eigener Thread) |
+| `network.py` | Umschaltung Haus-WLAN / Hotspot |
+| `store.py` | Zustand auf der SD-Karte, übersteht Stromausfall |
+| `relays_off.py` | schaltet nach jedem Dienstende alle Relais aus |
 
-2.  **API-Client (`greenhouse_api_client.py`)**:
-    *   Der einzige Dienst (`greenhouse-api.service`), der auf dem Raspberry Pi läuft.
-    *   Der "Vermittler" zwischen dem Pi und der zentralen PHP-API (`api/index.php`) im Internet.
-    *   Pollt zyklisch neue Befehle (Smart Polling: 3s bis 30s) von der API.
-    *   Sendet Temperaturdaten, Tor-Positionen und Status-Updates an die API.
-    *   Importiert `greenhouse_web.py`, um die eigentlichen Schaltvorgänge und die Automatik-Regelung auszuführen.
-
-3.  **Zentrale API & Web-Frontend (`api/` und `web/`)**:
-    *   Das Frontend im Browser kommuniziert ausschließlich mit der PHP-API.
-    *   Die API speichert Befehle, Stati und alle Systemeinstellungen (inklusive Zieltemperatur) in einer MySQL-Datenbank (`system_settings`).
+Der Pi ruft alle 2 bis 10 Sekunden `POST /api/sync` auf: Er schickt Status und Quittungen und bekommt Befehle und alle Einstellungen. Ein Befehl bleibt offen, bis der Pi ihn quittiert, und verfällt nach 5 Minuten. Der Server (`api/`) speichert in MySQL, die Oberfläche (`web/`) spricht nur mit ihm.
 
 ---
 
@@ -47,33 +46,44 @@ Jeder Motor hat zwei Pins: einen für AUF und einen für ZU.
 | Bewässerung 1 | 20 |
 | Bewässerung 2 | 16 |
 | Bewässerung 3 | 12 |
-| Zusatz (Hotspot/Licht) | 25 |
+| Zusatz (Aktiv = Haus-WLAN, Inaktiv = Hotspot) | 25 |
 
 ### Sensoren (1-Wire)
 *   Temperatursensoren (DS18B20) sind am Standard 1-Wire Pin (GPIO 4) angeschlossen.
-*   Die Identifizierung erfolgt über die Hardware-ID (UID).
+*   Die Zuordnung innen/außen steht als feste ID in der `.env`. Sie wird nie geraten.
 
 ---
 
-## ⚙️ Konfiguration & Automatik
+## ⚙️ Verhalten
 
-Die Konfiguration wird nicht mehr hart im Code vorgenommen, sondern zentral über das Web-Frontend ("Erweiterte Einstellungen" -> `/api/settings`) verwaltet und in der Datenbank (`system_settings`) gespeichert. Der Pi lädt diese Einstellungen beim Start und regelmäßig herunter.
+**Vorrang:** STOPP > Handbefehl > Lüftung > Automatik. Deaktivierte Tore (Wintermodus) fahren nie.
 
-### Wichtige Einstellungen (via Web-Interface)
-*   **Zieltemperatur (`DEFAULT_TARGET_TEMP`)**: Die Wunschtemperatur für den Automatik-Modus.
-*   **Laufzeiten (`MOTOR_RUNTIME_OPEN / CLOSE`)**: Kalibrierte Zeit für den kompletten Weg (Standard: 135s / 128s).
-*   **Polling-Intervalle (`INTERVAL_FAST / NORMAL / SLOW`)**: Dynamische Zeiten zwischen den Befehls-Abfragen.
+### Modus
+*   **MANUELL**: Die Temperaturregelung bewegt kein Tor. Zeitgesteuerte Lüftung läuft weiter.
+*   **AUTOMATIK**: Geregelt werden die Tore, deren Schalter „Auto“ an ist.
+*   Befehle für alle Tore und STOPP schalten auf MANUELL. Ein Befehl für ein Tor schaltet nur dessen „Auto“ aus.
+*   Der Modus übersteht Neustart und Stromausfall.
 
-### Automatik-Logik
-*   Die Automatik steuert die Tore in 5%, 10% oder 15% Schritten basierend auf der Differenz zwischen Innen- und Zieltemperatur.
-*   **Global vs. Tor-spezifisch**:
-    *   Ein Tor wird nur automatisch bewegt, wenn sein **eigener** Auto-Schalter auf "AN" steht (und es nicht über den AN/AUS-Schalter für den Wintermodus deaktiviert wurde).
-    *   Steht der **globale Modus** auf AUTO, folgen alle Tore mit aktiviertem Tor-Auto-Schalter der Regelung.
-    *   Steht der **globale Modus** auf MANUAL, können einzelne Tore trotzdem automatisch geregelt werden, sofern ihr spezifischer Tor-Auto-Schalter "AN" ist.
+### Automatik
+*   Alle 3 Minuten ein Schritt (einstellbar), sobald die Innentemperatur außerhalb von Ziel ± Hysterese liegt.
+*   Abweichung darüber hinaus bis 2 °C: 10 %, bis 5 °C: 20 %, sonst 30 %. Ist es draußen mindestens 15 °C kälter, wird nur halb so weit geöffnet.
+*   Ohne gültigen Innenwert (5 Minuten) bleiben die Tore stehen, die Oberfläche warnt.
 
-### `.env` Datei (auf dem Pi)
-*   `API_URL` & `API_KEY`: Zugangsdaten für die zentrale REST-API.
-*   `LATITUDE` & `LONGITUDE`: Für die Sonnenaufgangs-/Untergangsberechnung (Lüftungsmodus).
+### Lüftung
+*   Öffnet alle aktiven Tore auf 100 % und fährt sie danach auf die vorherige Position zurück.
+*   **Kein Kälteschutz: Sie öffnet auch bei Frost.** Im Winter bei Bedarf ausschalten.
+*   Ein Befehl für alle Tore oder STOPP beendet die laufende Phase.
+*   Nach einem Stromausfall ohne Internet kennt der Pi die Uhrzeit nicht. Die Lüftung pausiert dann, offene Lüftungen werden geschlossen.
+
+### Position
+*   Wird aus der Laufzeit berechnet. Bei 0 % und 100 % fährt das Tor 10 s länger in den Endschalter und ist damit kalibriert.
+*   Nach einem Abbruch während der Fahrt ist die Position **unbekannt**. Die nächste Fahrt geht zuerst in einen Endschalter.
+
+### Bewässerung
+*   Nach 30 Minuten ohne Serverkontakt schaltet der Pi das Wasser ab (einstellbar, 0 = nie). Es bleibt aus, bis es jemand wieder einschaltet.
+
+### Einstellungen
+Über „Erweiterte Einstellungen“ im Web. Der Pi übernimmt sie beim nächsten Kontakt, ohne Neustart. Zugangsdaten und Fühler-IDs stehen in der `.env` des Pi, siehe README.
 
 ### Einrichtung & Hilfsskripte (`setup/`)
 *   `setup_ppp.py`: Richtet die LTE-Verbindung ein (SIM7600).
@@ -96,10 +106,8 @@ sudo systemctl restart greenhouse-client.service
 journalctl -u greenhouse-client.service -f
 
 # Nur Motor-Bewegungen sehen
-journalctl -u greenhouse-client.service -f | grep "Motor"
+journalctl -u greenhouse-client.service -f | grep "Tor"
 ```
 
-### Tore synchronisieren
-Falls die prozentuale Anzeige im Web-Interface nicht mit der echten physischen Position übereinstimmt:
-1.  Tore über das Interface einmal komplett SCHLIESSEN oder komplett ÖFFNEN. 
-2.  Das System kalibriert sich beim Erreichen der 0% oder 100% Marke im Code automatisch neu und setzt den Zähler zurück.
+### Position stimmt nicht
+Tor im Web einmal ganz **Öffnen** oder **Schließen**. Das fährt immer die volle Laufzeit in den Endschalter, auch wenn die Anzeige schon 0 % oder 100 % zeigt.

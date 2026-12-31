@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from . import climate, ventilation
-from .config import AUX_SWITCH, MOTORS, SWITCHES, WATER_SWITCHES, Settings
+from .config import AUX_SWITCH, GATE_LABELS, MOTORS, SWITCHES, WATER_SWITCHES, Settings
 from .gates import GateController
 from .hardware import RelayBoard
 from .store import Store
@@ -79,7 +79,7 @@ class Controller:
         )
         self._next_control = clock()
         self._next_vent_check = clock()
-        self._last_command = clock() - FAST_SYNC_SECONDS
+        self._last_command = clock()  # nach dem Start zuerst schnell abfragen
         self._last_contact = clock()
         self._had_contact = False
         self._water_cut: set[str] = set()
@@ -225,14 +225,14 @@ class Controller:
             raise ValueError(f"Unbekanntes Tor: {name}")
         _check_target(target)
         if not self._enabled(name):
-            raise ValueError(f"Tor {name} ist deaktiviert (Wintermodus)")
+            raise ValueError(f"{GATE_LABELS[name]} ist deaktiviert (Wintermodus)")
         # Der Server schaltet Tor-Auto ebenfalls aus; hier gilt es sofort.
         self.config.setdefault("gates", {}).setdefault(name, {})["auto"] = False
         if self._vent_saved is not None:
             self._vent_saved.pop(name, None)
         self._vent_return.pop(name, None)
         self.gates.move_to(name, target, full_run)
-        self._note(f"{name.replace('_', ' ')} auf {target}%")
+        self._note(f"{GATE_LABELS[name]} auf {target}%")
 
     def _take_over_all(self) -> None:
         """Handbetrieb für alle Tore: Automatik aus, laufende Lüftungsphase entfällt."""

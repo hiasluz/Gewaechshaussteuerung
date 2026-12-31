@@ -15,6 +15,16 @@ MOTORS = {
     "GH3_HINTEN": (26, 21),
 }
 
+# Anzeigenamen wie in der Weboberfläche
+GATE_LABELS = {
+    "GH1_VORNE": "GH-Süd Tor-Süden",
+    "GH1_HINTEN": "GH-Süd Tor-Norden",
+    "GH2_VORNE": "GH-Mitte Tor-Süden",
+    "GH2_HINTEN": "GH-Mitte Tor-Norden",
+    "GH3_VORNE": "GH-Norden Tor-Süden",
+    "GH3_HINTEN": "GH-Norden Tor-Norden",
+}
+
 WATER_SWITCHES = {
     "Bewässerung 1": 20,
     "Bewässerung 2": 16,

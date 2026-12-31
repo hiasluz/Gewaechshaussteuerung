@@ -5,10 +5,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gewächshaus Steuerung</title>
-    <link rel="stylesheet" href="assets/styles.css">
-    <link rel="stylesheet" href="assets/auto-toggle-styles.css">
-    <link rel="stylesheet" href="assets/modal-styles.css">
-    <link rel="stylesheet" href="assets/settings-styles.css">
+    <link rel="stylesheet" href="assets/styles.css?v=2">
+    <link rel="stylesheet" href="assets/auto-toggle-styles.css?v=2">
+    <link rel="stylesheet" href="assets/modal-styles.css?v=2">
+    <link rel="stylesheet" href="assets/settings-styles.css?v=2">
 </head>
 
 <body>
@@ -34,6 +34,14 @@
 
         <!-- Feedback Div -->
         <div id="feedback" class="feedback-bar"></div>
+
+        <!-- Warnungen: Pi offline, Fühler ausgefallen -->
+        <div id="alerts" class="alert-box" role="alert" style="display: none;"></div>
+
+        <!-- STOPP bleibt beim Scrollen sichtbar -->
+        <div class="stop-bar">
+            <button class="btn-stop" id="btn-stop" onclick="sendCommand('STOP')">⛔ STOPP – alle Tore anhalten</button>
+        </div>
 
         <!-- Status Card -->
         <div class="card">
@@ -423,7 +431,7 @@
                 style="margin-top: 25px; border-top: 1px solid #ddd; padding-top: 20px;">
                 <h3 style="margin-top: 0;">Individuelle Lüftungszeiten</h3>
                 <p style="font-size: 0.9em; color: #666; margin-bottom: 15px;">
-                    Bis zu 5 benutzerdefinierte Zeitfenster (läuft unabhängig vom Haupt-Lüftungsmodus)
+                    Bis zu 5 Zeitfenster. Alle Tore öffnen ganz und fahren danach auf ihre vorherige Position zurück.
                 </p>
                 <div id="custom-phases-list" style="margin-bottom: 15px;">
                     <!-- Wird dynamisch von custom-ventilation.js geladen -->
@@ -502,9 +510,9 @@
                         <span class="help-text">Toleranzbereich</span>
                     </div>
                     <div class="setting-item">
-                        <label>Schwellwert für Abfrage (°C):</label>
-                        <input type="number" id="set-temp-threshold" step="1" min="1" max="30">
-                        <span class="help-text">Für langsames Abfragen</span>
+                        <label>Regelschritt alle (Sekunden):</label>
+                        <input type="number" id="set-control-interval" min="30" max="3600">
+                        <span class="help-text">Wartezeit, bis sich die Luft ändert</span>
                     </div>
                 </div>
 
@@ -521,6 +529,11 @@
                         <input type="number" id="set-motor-close" min="60" max="300">
                         <span class="help-text">Zeit für 100% → 0%</span>
                     </div>
+                    <div class="setting-item">
+                        <label>Nachlauf (Sekunden):</label>
+                        <input type="number" id="set-motor-overrun" min="0" max="30">
+                        <span class="help-text">In den Endschalter, kalibriert die Position</span>
+                    </div>
                 </div>
 
                 <!-- Polling-Intervalle -->
@@ -536,25 +549,15 @@
                         <input type="number" id="set-interval-normal" min="5" max="120">
                         <span class="help-text">Standard-Abfrage</span>
                     </div>
-                    <div class="setting-item">
-                        <label>Langsam (Sekunden):</label>
-                        <input type="number" id="set-interval-slow" min="10" max="600">
-                        <span class="help-text">Weit vom Sollwert</span>
-                    </div>
                 </div>
 
-                <!-- Netzwerk-Einstellungen -->
+                <!-- Bewässerung -->
                 <div class="setting-group">
-                    <h3>🌐 Netzwerk</h3>
+                    <h3>🚰 Bewässerung</h3>
                     <div class="setting-item">
-                        <label>Max. Wiederholungen:</label>
-                        <input type="number" id="set-max-retries" min="1" max="10">
-                        <span class="help-text">Bei API-Fehlern</span>
-                    </div>
-                    <div class="setting-item">
-                        <label>Retry-Verzögerung (Sek.):</label>
-                        <input type="number" id="set-retry-delay" min="5" max="120">
-                        <span class="help-text">Warten zwischen Retries</span>
+                        <label>Wasser aus nach (Minuten):</label>
+                        <input type="number" id="set-water-offline" min="0" max="1440">
+                        <span class="help-text">Ohne Serverkontakt, 0 = nie</span>
                     </div>
                 </div>
 
@@ -609,14 +612,14 @@
         <!-- Footer  -->
         <footer class="footer">
             <button id="logout-btn" class="logout-btn">Abmelden</button>
-            <small>Letzte Aktualisierung: <span id="last-update">---</span></small>
+            <small>Letzter Kontakt zum Pi: <span id="last-update">---</span></small>
         </footer>
     </div>
-    <script src="assets/app.js"></script>
-    <script src="assets/gate-auto-toggle.js"></script>
-    <script src="assets/gpio-switches.js"></script>
-    <script src="assets/custom-ventilation.js"></script>
-    <script src="assets/settings.js"></script>
+    <script src="assets/app.js?v=2"></script>
+    <script src="assets/gate-auto-toggle.js?v=2"></script>
+    <script src="assets/gpio-switches.js?v=2"></script>
+    <script src="assets/custom-ventilation.js?v=2"></script>
+    <script src="assets/settings.js?v=2"></script>
 </body>
 
 </html>

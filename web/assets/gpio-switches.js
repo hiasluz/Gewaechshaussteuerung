@@ -8,6 +8,7 @@ window.API_BASE = window.API_BASE || window.location.origin + '/api';
 
 // GPIO Switches laden und anzeigen
 async function loadGpioSwitches() {
+    if (!isAppVisible) return;
     try {
         const response = await fetch(`${window.API_BASE}/gpio-switches`);
         if (!response.ok) {
@@ -34,24 +35,26 @@ function renderGpioSwitches(switches) {
         const isActive = !sw.state;
         card.className = `gpio-switch-card ${isActive ? 'gpio-switch-card--active' : 'gpio-switch-card--inactive'}`;
         
+        // Aufbau ohne Namen im HTML-Text; die Namen kommen aus der Datenbank
         card.innerHTML = `
             <div class="gpio-switch-card__header">
-                <span class="gpio-switch-card__title">${sw.name}</span>
+                <span class="gpio-switch-card__title"></span>
                 <label class="switch">
-                    <input type="checkbox" 
-                           id="gpio-${sw.name.replace(/\s+/g, '_')}" 
-                           ${isActive ? 'checked' : ''}
-                           onchange="toggleGpioSwitch('${sw.name}', !this.checked)">
+                    <input type="checkbox" ${isActive ? 'checked' : ''}>
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="gpio-switch-card__pin">
-                GPIO Pin: ${sw.gpio_pin}
+                GPIO Pin: ${Number(sw.gpio_pin)}
             </div>
             <div class="gpio-switch-card__state ${isActive ? 'gpio-switch-card__state--active' : 'gpio-switch-card__state--inactive'}">
                 ${isActive ? '🟢 Aktiv' : '⚪ Inaktiv'}
             </div>
         `;
+        card.querySelector('.gpio-switch-card__title').textContent = sw.name;
+        // state ist Active Low: 0 = EIN, 1 = AUS
+        card.querySelector('input').addEventListener('change', event =>
+            toggleGpioSwitch(sw.name, !event.target.checked));
         
         container.appendChild(card);
     });
@@ -75,20 +78,15 @@ async function toggleGpioSwitch(name, state) {
         // UI aktualisieren
         await loadGpioSwitches();
         
-        console.log(`GPIO Switch "${name}" ${state ? 'aktiviert' : 'deaktiviert'}`);
     } catch (error) {
         console.error('Error toggling GPIO switch:', error);
         alert('Fehler beim Schalten: ' + error.message);
-        // Checkbox zurücksetzen
-        const checkbox = document.getElementById(`gpio-${name.replace(/\s+/g, '_')}`);
-        if (checkbox) checkbox.checked = !state;
+        loadGpioSwitches(); // tatsächlichen Stand wieder anzeigen
     }
 }
 
 // Beim Laden der App initialisieren
 document.addEventListener('DOMContentLoaded', () => {
-    loadGpioSwitches();
-    
     // Alle 5 Sekunden aktualisieren
     setInterval(loadGpioSwitches, 5000);
 });
